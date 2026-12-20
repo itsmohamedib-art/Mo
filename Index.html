@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>عداد التسبيح الصوتي</title>
+
+<style>
+*{box-sizing:border-box}
+
+body{
+ margin:0;
+ padding:20px;
+ min-height:100vh;
+ background:linear-gradient(145deg,#071b19,#102e29,#071b19);
+ color:white;
+ font-family:Arial,sans-serif;
+}
+
+.container{max-width:500px;margin:auto;text-align:center}
+
+h1{color:#5ee6bd;margin-top:25px}
+.subtitle{color:#b9d5ce;margin-bottom:25px}
+
+.card{
+ background:#173b34;
+ border:1px solid #32665a;
+ padding:22px;
+ border-radius:20px;
+ margin-bottom:18px;
+}
+
+.total{
+ font-size:55px;
+ font-weight:bold;
+ color:#65f0c2;
+ margin:15px;
+}
+
+.status{color:#ffd66b;margin:15px;min-height:22px}
+
+button{
+ border:none;
+ padding:14px 18px;
+ border-radius:12px;
+ font-size:16px;
+ font-weight:bold;
+ cursor:pointer;
+ margin:5px;
+}
+
+button:active{transform:scale(.97)}
+.start{background:#53dfae;color:#07342a}
+.stop{background:#e66b6b;color:white}
+.reset{background:#315c51;color:white}
+.add{background:#65c9f0;color:#092b39}
+
+.item{
+ background:#21483f;
+ padding:14px;
+ border-radius:12px;
+ margin:10px 0;
+ display:flex;
+ justify-content:space-between;
+ gap:10px;
+}
+
+.number{color:#69edbd;font-weight:bold}
+
+input{
+ width:100%;
+ padding:14px;
+ border-radius:10px;
+ border:none;
+ font-size:16px;
+ margin:10px 0;
+ text-align:center;
+}
+
+.transcript{
+ color:#c4ded5;
+ font-size:14px;
+ min-height:35px;
+ overflow-wrap:anywhere;
+}
+
+.note{
+ font-size:12px;
+ color:#b4cec5;
+ line-height:1.8;
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>📿 عداد التسبيح الصوتي</h1>
+<p class="subtitle">اذكر الله ودع التطبيق يحسب تسبيحاتك</p>
+
+<div class="card">
+<p>إجمالي التسبيحات</p>
+<div class="total" id="total">0</div>
+
+<div class="status" id="status">الميكروفون متوقف</div>
+
+<button class="start" onclick="startListening()">
+🎤 ابدأ الاستماع
+</button>
+
+<button class="stop" onclick="stopListening()">
+إيقاف الاستماع
+</button>
+
+<button class="reset" onclick="resetAll()">
+تصفير العداد
+</button>
+</div>
+
+<div class="card">
+<h3>📊 التسبيحات المسجلة</h3>
+<div id="list"></div>
+</div>
+
+<div class="card">
+<h3>➕ إضافة تسبيحة جديدة</h3>
+<input id="newPhrase" type="text"
+placeholder="اكتب التسبيحة هنا">
+<button class="add" onclick="addPhrase()">
+إضافة التسبيحة
+</button>
+</div>
+
+<div class="card">
+<h3>🎙️ ما يسمعه التطبيق</h3>
+<p class="transcript" id="heard">
+لم يتم التعرف على أي كلام بعد
+</p>
+</div>
+
+<p class="note">
+التطبيق يحسب العبارات الموجودة في القائمة فقط.
+يحتاج التعرف الصوتي إلى متصفح متوافق واتصال بالإنترنت في أغلب الحالات.
+</p>
+
+</div>
+
+<script>
+
+const defaultPhrases=[
+"سبحان الله",
+"الحمد لله",
+"الله أكبر",
+"لا إله إلا الله",
+"أستغفر الله",
+"سبحان الله وبحمده",
+"سبحان الله العظيم",
+"لا حول ولا قوة إلا بالله",
+"اللهم صل على محمد",
+"لا إله إلا أنت سبحانك إني كنت من الظالمين",
+"حسبي الله ونعم الوكيل",
+"اللهم اغفر لي"
+];
+
+let phrases=[];
+let counts={};
+let total=0;
+
+let listening=false;
+let currentRecognition=null;
+let restartTimer=null;
+let sessionNumber=0;
+
+function normalize(text){
+ return text
+ .replace(/[\u064B-\u065F\u0670\u0640]/g,"")
+ .replace(/[أإآ]/g,"ا")
+ .replace(/ى/g,"ي")
+ .replace(/[.,،؛!?؟]/g," ")
+ .replace(/\s+/g," ")
+ .trim();
+}
+
+function saveData(){
+ try{
+ localStorage.setItem("tasbeehPhrases",JSON.stringify(phrases));
+ localStorage.setItem("tasbeehCounts",JSON.stringify(counts));
+ localStorage.setItem("tasbeehTotal",String(total));
+ }catch(e){}
+}
+
+function loadData(){
+ try{
+ const p=JSON.parse(localStorage.getItem("tasbeehPhrases"));
+ const c=JSON.parse(localStorage.getItem("tasbeehCounts"));
+ const t=localStorage.getItem("tasbeehTotal");
+
+ phrases=Array.isArray(p)?p:[...defaultPhrases];
+ counts=c&&typeof c==="object"?c:{};
+ total=Number(t)||0;
+
+ phrases.forEach(x=>{
+ if(typeof counts[x]!=="number") counts[x]=0;
+ });
+
+ }catch(e){
+ phrases=[...defaultPhrases];
+ counts={};
+ total=0;
+ }
+
+ phrases.forEach(x=>{
+ if(counts[x]===undefined) counts[x]=0;
+ });
+}
+
+function render(){
+ document.getElementById("total").textContent=total;
+
+ const list=document.getElementById("list");
+ list.innerHTML="";
+
+ phrases.forEach(phrase=>{
+ const div=document.createElement("div");
+ div.className="item";
+
+ const name=document.createElement("span");
+ name.textContent=phrase;
+
+ const number=document.createElement("span");
+ number.className="number";
+ number.textContent=counts[phrase]||0;
+
+ div.appendChild(name);
+ div.appendChild(number);
+ list.appendChild(div);
+ });
+}
+
+function countPhrases(text){
+
+ let remaining=normalize(text);
+ let found=0;
+
+ const sorted=[...phrases].sort(
+ (a,b)=>normalize(b).length-normalize(a).length
+ );
+
+ sorted.forEach(phrase=>{
+
+ const target=normalize(phrase);
+ if(!target)return;
+
+ const escaped=target.replace(
+ /[.*+?^${}()|[\]\\]/g,"\\$&"
+ );
+
+ const regex=new RegExp(
+ "(^|\\s)"+escaped+"(?=\\s|$)","g"
+ );
+
+ const matches=remaining.match(regex);
+
+ if(matches){
+ const amount=matches.length;
+ counts[phrase]=(counts[phrase]||0)+amount;
+ total+=amount;
+ found+=amount;
+
+ remaining=remaining.replace(regex," ");
+ }
+ });
+
+ if(found>0){
+ saveData();
+ render();
+ }
+}
+
+function startListening(){
+
+ if(listening)return;
+
+ const SpeechRecognition=
+ window.SpeechRecognition||
+ window.webkitSpeechRecognition;
+
+ if(!SpeechRecognition){
+ alert("المتصفح لا يدعم التعرف على الصوت. استخدم Google Chrome.");
+ return;
+ }
+
+ listening=true;
+ startSession();
+}
+
+function startSession(){
+
+ if(!listening||currentRecognition)return;
+
+ const SpeechRecognition=
+ window.SpeechRecognition||
+ window.webkitSpeechRecognition;
+
+ const mySession=++sessionNumber;
+
+ const recognition=new SpeechRecognition();
+
+ currentRecognition=recognition;
+
+ recognition.lang="ar-EG";
+ recognition.continuous=true;
+ recognition.interimResults=false;
+ recognition.maxAlternatives=1;
+
+ recognition.onstart=function(){
+ if(currentRecognition!==recognition)return;
+
+ document.getElementById("status").textContent=
+ "🎤 يستمع إليك الآن...";
+ };
+
+ recognition.onresult=function(event){
+
+ if(currentRecognition!==recognition)return;
+
+ let finalText="";
+
+ for(let i=event.resultIndex;i<event.results.length;i++){
+
+ const result=event.results[i];
+
+ if(result.isFinal){
+ finalText+=result[0].transcript+" ";
+ }
+ }
+
+ if(finalText.trim()){
+
+ document.getElementById("heard").textContent=
+ finalText.trim();
+
+ countPhrases(finalText);
+ }
+ };
+
+ recognition.onerror=function(event){
+
+ if(currentRecognition!==recognition)return;
+
+ const error=event.error;
+
+ if(error==="not-allowed"||
+ error==="service-not-allowed"||
+ error==="audio-capture"){
+
+ listening=false;
+ currentRecognition=null;
+
+ document.getElementById("status").textContent=
+ "تعذر الوصول للميكروفون: "+error;
+
+ return;
+ }
+
+ if(error==="network"){
+ document.getElementById("status").textContent=
+ "انقطاع مؤقت في الاتصال، جاري المحاولة...";
+ }else if(error==="no-speech"){
+ document.getElementById("status").textContent=
+ "لم نسمع كلاماً، جاري الاستماع...";
+ }
+ };
+
+ recognition.onend=function(){
+
+ if(currentRecognition!==recognition)return;
+
+ currentRecognition=null;
+
+ if(listening){
+
+ document.getElementById("status").textContent=
+ "جاري إعادة تشغيل الاستماع...";
+
+ clearTimeout(restartTimer);
+
+ restartTimer=setTimeout(function(){
+
+ if(listening&&!currentRecognition){
+ startSession();
+ }
+
+ },1000);
+ }
+ };
+
+ try{
+ recognition.start();
+ }catch(e){
+
+ if(currentRecognition===recognition){
+ currentRecognition=null;
+ }
+
+ if(listening){
+ clearTimeout(restartTimer);
+
+ restartTimer=setTimeout(function(){
+ startSession();
+ },1500);
+ }
+ }
+}
+
+function stopListening(){
+
+ listening=false;
+
+ clearTimeout(restartTimer);
+
+ const oldRecognition=currentRecognition;
+ currentRecognition=null;
+
+ if(oldRecognition){
+ try{
+ oldRecognition.stop();
+ }catch(e){}
+ }
+
+ document.getElementById("status").textContent=
+ "تم إيقاف الاستماع";
+}
+
+function resetAll(){
+
+ stopListening();
+
+ total=0;
+
+ phrases.forEach(p=>{
+ counts[p]=0;
+ });
+
+ saveData();
+
+ document.getElementById("heard").textContent=
+ "تم تصفير العداد";
+
+ render();
+}
+
+function addPhrase(){
+
+ const input=document.getElementById("newPhrase");
+ const phrase=input.value.trim();
+
+ if(!phrase){
+ alert("اكتب التسبيحة أولاً");
+ return;
+ }
+
+ const exists=phrases.some(
+ p=>normalize(p)===normalize(phrase)
+ );
+
+ if(exists){
+ alert("التسبيحة موجودة بالفعل");
+ return;
+ }
+
+ phrases.push(phrase);
+ counts[phrase]=0;
+
+ input.value="";
+
+ saveData();
+ render();
+}
+
+loadData();
+render();
+
+</script>
+
+</body>
+</html>
